@@ -13,6 +13,10 @@ SIMV    := $(SIM_DIR)/simv
 
 TB_TOP  := $(PROJECT_ROOT)/tb/top/tb_top.sv
 
+# 可选：DUT RTL 源文件或 -f 文件列表。
+# 例：make comp DUT_SRCS="/path/to/dut/*.sv /path/to/dut/dut.f"
+DUT_SRCS ?=
+
 VCS_BASE_OPTS := -full64 -sverilog -ntb_opts uvm-$(UVM_VERSION) -timescale=1ns/1ps
 
 LOGS            := -l comp.log
@@ -47,7 +51,7 @@ TB_INCDIRS := \
     +incdir+$(PROJECT_ROOT)/tb/top \
     +incdir+$(PROJECT_ROOT)/tb/if \
     +incdir+$(PROJECT_ROOT)/tb/env \
-    +incdir+$(PROJECT_ROOT)/tb/env/aux \
+    +incdir+$(PROJECT_ROOT)/tb/env/aux_agents \
     +incdir+$(PROJECT_ROOT)/tb/seq \
     +incdir+$(PROJECT_ROOT)/tb/tests
 
@@ -87,7 +91,7 @@ ifeq ($(DEBUG),1)
 endif
 
 VCS_OPTS := $(VCS_BASE_OPTS) $(VCS_DEFINES) $(VIP_INCDIRS) $(TB_INCDIRS) \
-            $(VCS_WAVE_OPTS) $(VCS_DEBUG_OPTS)
+            $(VCS_WAVE_OPTS) $(VCS_DEBUG_OPTS) $(DUT_SRCS)
 
 # 仿真运行时默认值
 TEST       ?= amba_smoke_test
