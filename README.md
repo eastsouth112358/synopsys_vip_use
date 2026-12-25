@@ -71,6 +71,8 @@ which vcs
 
 - `DESIGNWARE_HOME` 用于默认推导 VIP 路径。
 - `VERDI_HOME` 仅在使用默认 FSDB 波形时需要；没有 Verdi 可用 `WAVES=vcd`。
+- `vcs`（以及需要 FSDB 时的 `verdi`）需要在 `PATH` 中；Synopsys VIP 需要有效 license。
+- 重新生成 `axi_mem_init.txt` 需要 Python 3（`make gen_mem` / `make run` / `make regress` 的依赖目标会调用 `python3`）。
 - 如果 VCS/UVM 版本不同，在 `tb/cfg/tool.mk` 中调整 `VCS`、`UVM_VERSION` 等选项。
 
 ## 3. 运行仿真
