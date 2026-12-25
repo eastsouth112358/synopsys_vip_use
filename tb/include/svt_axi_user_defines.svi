@@ -1,0 +1,11 @@
+`ifndef SVT_AXI_USER_DEFINES_SVI
+`define SVT_AXI_USER_DEFINES_SVI
+
+// 当前工程：最多 4 个 master + 4 个 slave。
+// 实际启用数量由 amba_env_cfg 中的配置决定。
+// 位宽上限只影响接口生成的信号宽度；实际端口宽度由 port cfg 的 data_width 决定。
+`define SVT_AXI_MAX_NUM_MASTERS_4
+`define SVT_AXI_MAX_NUM_SLAVES_4
+`define SVT_AXI_MAX_DATA_WIDTH 64
+
+`endif // SVT_AXI_USER_DEFINES_SVI

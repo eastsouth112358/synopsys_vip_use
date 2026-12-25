@@ -1,0 +1,12 @@
+# Generated simulation build/log/wave products
+sim/simv
+sim/simv.daidir/
+sim/csrc/
+sim/ucli.key
+sim/vc_hdrs.h
+sim/tr_db.log
+sim/*.log
+sim/*.fsdb
+sim/*.vcd
+sim/env.*summary_report
+sim/wave_mode.mk

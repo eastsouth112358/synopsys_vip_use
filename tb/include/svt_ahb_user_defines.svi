@@ -1,0 +1,9 @@
+`ifndef SVT_AHB_USER_DEFINES_SVI
+`define SVT_AHB_USER_DEFINES_SVI
+
+// 当前工程：最多 4 个 master + 4 个 slave。
+// 实际启用数量由 amba_env_cfg 中的配置决定。
+`define SVT_AHB_MAX_NUM_MASTERS_4
+`define SVT_AHB_MAX_NUM_SLAVES_4
+
+`endif // SVT_AHB_USER_DEFINES_SVI

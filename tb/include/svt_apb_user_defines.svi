@@ -1,0 +1,13 @@
+`ifndef SVT_APB_USER_DEFINES_SVI
+`define SVT_APB_USER_DEFINES_SVI
+
+// 当前工程：最多 4 个 slave；APB3，32-bit 地址/数据。
+// 实际启用数量由 amba_env_cfg 中的配置决定。
+`define SVT_APB_MAX_NUM_SLAVES_4
+`define SVT_APB_MAX_ADDR_WIDTH 32
+`define SVT_APB_MAX_DATA_WIDTH 32
+`define SVT_APB_PADDR_WIDTH 32
+`define SVT_APB_PWDATA_WIDTH 32
+`define SVT_APB_PRDATA_WIDTH 32
+
+`endif // SVT_APB_USER_DEFINES_SVI
