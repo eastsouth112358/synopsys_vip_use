@@ -16,7 +16,6 @@ class amba_axi_env extends uvm_env;
   // AXI scoreboard 基础设施
   amba_axi_scb_cfg          scb_cfg;
   amba_axi_scoreboard       scb;
-  amba_axi_obs_subscriber   obs_sub[];
   amba_axi_wlast_checker    wlast_chk;
   amba_axi_master_vif_bundle master_vif_bundle;
 
@@ -45,15 +44,7 @@ class amba_axi_env extends uvm_env;
     // AXI scoreboard 始终创建；是否比对由 scb_cfg.enable 控制。
     scb = amba_axi_scoreboard::type_id::create("axi_scb", this);
     scb.scb_cfg = scb_cfg;
-
-    // 每个 master 一个 subscriber，把 monitor 事务带 master_idx 送入 scoreboard。
-    obs_sub = new[cfg.num_masters];
-    for (int i = 0; i < cfg.num_masters; i++) begin
-      obs_sub[i] = amba_axi_obs_subscriber::type_id::create(
-          $sformatf("axi_obs_sub_%0d", i), this);
-      obs_sub[i].master_idx = i;
-      obs_sub[i].scb        = scb;
-    end
+    scb.num_masters = cfg.num_masters;
 
     if (scb_cfg.enable && scb_cfg.check_wlast) begin
       if (!uvm_config_db#(amba_axi_master_vif_bundle)::get(
@@ -70,8 +61,16 @@ class amba_axi_env extends uvm_env;
     super.connect_phase(phase);
 
     for (int i = 0; i < cfg.num_masters; i++) begin
-      axi_system_env.master[i].monitor.item_observed_port.connect(
-          obs_sub[i].analysis_export);
+      // VIP master monitor 的 item_observed_port 直接连到 scoreboard 的
+      // 对应 analysis imp；scoreboard 的 write_mX() 只入队，run_phase 再比对。
+      case (i)
+        0: axi_system_env.master[0].monitor.item_observed_port.connect(scb.m0_imp);
+        1: axi_system_env.master[1].monitor.item_observed_port.connect(scb.m1_imp);
+        2: axi_system_env.master[2].monitor.item_observed_port.connect(scb.m2_imp);
+        3: axi_system_env.master[3].monitor.item_observed_port.connect(scb.m3_imp);
+        default: `uvm_fatal("AXI_ENV", $sformatf(
+          "expect at most 4 AXI masters, got num_masters=%0d", cfg.num_masters))
+      endcase
 
       // 供 sequence 通过 p_sequencer 取得 scoreboard 句柄。
       uvm_config_db#(amba_axi_scoreboard)::set(this,

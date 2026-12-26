@@ -48,19 +48,53 @@ class amba_axi_scb_cfg extends uvm_object;
 endclass
 
 // ============================================================================
+// Monitor analysis imp 输入
+//
+// 每个 VIP master monitor 的 item_observed_port 直接连接到 scoreboard 的一个
+// analysis imp。uvm_analysis_imp 默认只允许绑定一个 provider，因此当前最多
+// 4 个 master 分别使用 m0..m3 四个 imp。
+// ============================================================================
+`uvm_analysis_imp_decl(_m0)
+`uvm_analysis_imp_decl(_m1)
+`uvm_analysis_imp_decl(_m2)
+`uvm_analysis_imp_decl(_m3)
+
+// ============================================================================
+// Scoreboard 观测队列项
+//
+// 携带 master_idx 和已经 clone 的观测事务，只在 monitor 回调入队与
+// scoreboard run_phase 出队之间传递。
+// ============================================================================
+class amba_axi_obs_item extends uvm_object;
+
+  // 观测事务所属的 AXI master 索引。
+  int                 master_idx;
+
+  // 已经从 VIP monitor transaction clone 出来的观测事务。
+  svt_axi_transaction tr;
+
+  // 构造队列项；实际字段由 enqueue_obs() 赋值。
+  extern function new(string name = "amba_axi_obs_item");
+
+endclass
+
+// ============================================================================
 // AXI scoreboard
 //
 // 主要职责：
-//   1. 通过 AXI master monitor 的 item_observed_port 接收观测事务；
-//   2. 通过 expect_write()/expect_read() 接收 sequence 登记的期望事务，
+//   1. 通过 m0..m3 analysis imp 直接接收 VIP master monitor 的观测事务；
+//      write_mX() 只做 clone + 入队，不做比对；
+//   2. run_phase 从观测队列取出事务，再分派到 handle_write()/handle_read()
+//      执行比对；
+//   3. 通过 expect_write()/expect_read() 接收 sequence 登记的期望事务，
 //      按 master_idx + ID 匹配（同 master、同 ID 保持顺序）；
-//   3. 写事务：逐字段比对；BRESP==OKAY 时用期望数据/期望 WSTRB 更新独立参考
+//   4. 写事务：逐字段比对；BRESP==OKAY 时用期望数据/期望 WSTRB 更新独立参考
 //      memory，错误响应不更新 memory；
-//   4. 读事务：逐字段比对；按 ARSIZE/ARBURST/ARLEN 计算每拍地址和 lane，
+//   5. 读事务：逐字段比对；按 ARSIZE/ARBURST/ARLEN 计算每拍地址和 lane，
 //      与参考 memory 逐字节比较；
-//   5. 检查 WSTRB、WLAST（事务字段 + 独立 WLAST checker 逐拍采样）、
+//   6. 检查 WSTRB、WLAST（事务字段 + 独立 WLAST checker 逐拍采样）、
 //      BRESP/RRESP 和 4KB 边界；
-//   6. 检查结束时检查期望队列是否残留；report_phase 输出统计。
+//   7. 检查结束时先排空观测队列，再检查期望队列是否残留；report_phase 输出统计。
 //
 // expected queue 按 master 分开、读/写队列分开；参考 memory 与 slave 的
 // axi_mem[] 是两套独立的 svt_mem，但加载同一个 axi_mem_init.txt。
@@ -71,6 +105,19 @@ class amba_axi_scoreboard extends uvm_scoreboard;
 
   amba_axi_scb_cfg scb_cfg;
   svt_mem          ref_mem;
+
+  // 当前配置的 AXI master 个数，由 amba_axi_env 在 build_phase 中设置；
+  // 用于只创建实际用到的 analysis imp，避免未连接的 imp 在 elaboration 报错。
+  int num_masters = 1;
+
+  // 每个 master 一个 analysis imp，由 amba_axi_env 直接连接 VIP master monitor。
+  uvm_analysis_imp_m0 #(svt_axi_transaction, amba_axi_scoreboard) m0_imp;
+  uvm_analysis_imp_m1 #(svt_axi_transaction, amba_axi_scoreboard) m1_imp;
+  uvm_analysis_imp_m2 #(svt_axi_transaction, amba_axi_scoreboard) m2_imp;
+  uvm_analysis_imp_m3 #(svt_axi_transaction, amba_axi_scoreboard) m3_imp;
+
+  // 观测事务队列：write_mX() 入队，run_phase 出队后执行比对。
+  mailbox #(amba_axi_obs_item) obs_mbx;
 
   // 每个 master、每个方向一个期望队列。按方向分开，支持读、写同时存在。
   svt_axi_transaction exp_wr_q[`SVT_AXI_MAX_NUM_MASTERS][$];
@@ -86,10 +133,13 @@ class amba_axi_scoreboard extends uvm_scoreboard;
   // 参考 memory 不在构造函数中创建，而是在 build_phase 中创建并加载初始镜像。
   extern function new(string name = "amba_axi_scoreboard", uvm_component parent = null);
 
-  // 创建独立的参考 memory（svt_mem），设置其未初始化默认值为 ZEROES，
-  // 并加载 mem_init_file 指定的 AXI 初始 memory 镜像；加载失败直接 uvm_fatal。
-  // 参考 memory 与 slave 的 axi_mem[] 相互独立，用于比对总线/DUT 的实际行为。
+  // 创建独立参考 memory 并加载初始镜像；同时创建 m0..m3 analysis imp 和
+  // 观测队列 obs_mbx。参考 memory 与 slave 的 axi_mem[] 相互独立。
   extern virtual function void build_phase(uvm_phase phase);
+
+  // run_phase 中的消费线程从 obs_mbx 取观测事务并调用 process_obs() 比对。
+  // 该任务不 raise objection；仿真结束时由 check_phase 负责排空剩余队列。
+  extern virtual task run_phase(uvm_phase phase);
 
   // --------------------------------------------------------------------------
   // expected queue
@@ -122,13 +172,31 @@ class amba_axi_scoreboard extends uvm_scoreboard;
                                    output svt_axi_transaction exp);
 
   // --------------------------------------------------------------------------
-  // monitor callback
+  // monitor input / 观测队列
   // --------------------------------------------------------------------------
 
-  // monitor 观测事务回调入口（由 amba_axi_obs_subscriber 调用）。
-  // 若 scoreboard 关闭则直接返回；clone 观测事务，避免 monitor 复用对象；
-  // 按 xact_type 分派到 handle_write() 或 handle_read()。
-  extern function void observed(int master_idx, svt_axi_transaction tr);
+  // analysis imp 回调（master 0）。
+  // 由 VIP master[0].monitor.item_observed_port 直接触发。
+  // 只调用 enqueue_obs(0, t) 做 clone + 入队；不做任何比对。
+  extern function void write_m0(svt_axi_transaction t);
+
+  // analysis imp 回调（master 1）。只 clone + 入队，不做比对。
+  extern function void write_m1(svt_axi_transaction t);
+
+  // analysis imp 回调（master 2）。只 clone + 入队，不做比对。
+  extern function void write_m2(svt_axi_transaction t);
+
+  // analysis imp 回调（master 3）。只 clone + 入队，不做比对。
+  extern function void write_m3(svt_axi_transaction t);
+
+  // 将一笔观测事务 clone 后包装成 amba_axi_obs_item（带 master_idx），
+  // 放入 obs_mbx 等待 run_phase 消费。若 scoreboard 关闭则直接返回。
+  // 本函数不做比对，也不更新参考 memory。
+  extern function void enqueue_obs(int master_idx, svt_axi_transaction t);
+
+  // 从 obs_mbx 取出一个观测队列项，按 xact_type 分派到 handle_write() 或
+  // handle_read() 执行比对。该函数只在 run_phase 或 check_phase 排空队列时调用。
+  extern function void process_obs(amba_axi_obs_item item);
 
   // --------------------------------------------------------------------------
   // helpers
@@ -201,36 +269,13 @@ class amba_axi_scoreboard extends uvm_scoreboard;
   // --------------------------------------------------------------------------
 
   // 结束阶段检查。
-  // 若使用期望队列，检查每个 master 是否还有未匹配的期望写/读事务；
-  // 有残留时报错，便于发现丢事务或 ID 不匹配。
+  // 先排空 obs_mbx 中尚未被 run_phase 消费的观测事务，再检查每个 master
+  // 是否还有未匹配的期望写/读事务；有残留时报错。
   extern virtual function void check_phase(uvm_phase phase);
 
   // 结束时打印 scoreboard 统计：
   // 写/读事务数、匹配数、beat 数、写入字节数、比较字节数、错误数。
   extern virtual function void report_phase(uvm_phase phase);
-
-endclass
-
-// ============================================================================
-// Master monitor -> scoreboard subscriber
-//
-// 每个 AXI master 一个 subscriber，把观测事务带 master_idx 送到 scoreboard。
-// ============================================================================
-class amba_axi_obs_subscriber extends uvm_subscriber#(svt_axi_transaction);
-
-  `uvm_component_utils(amba_axi_obs_subscriber)
-
-  int                  master_idx;
-  amba_axi_scoreboard  scb;
-
-  // 构造 subscriber。
-  // master_idx 和 scb 句柄由 amba_axi_env 在 build_phase 中创建后赋值。
-  extern function new(string name = "amba_axi_obs_subscriber",
-                      uvm_component parent = null);
-
-  // analysis imp 回调：接收 master monitor 送来的事务，
-  // 连同 master_idx 一起转发给 scoreboard.observed()。
-  extern virtual function void write(svt_axi_transaction t);
 
 endclass
 
@@ -332,6 +377,14 @@ function amba_axi_scb_cfg::new(string name = "amba_axi_scb_cfg");
 endfunction
 
 // ----------------------------------------------------------------------------
+// amba_axi_obs_item
+// ----------------------------------------------------------------------------
+
+function amba_axi_obs_item::new(string name = "amba_axi_obs_item");
+  super.new(name);
+endfunction
+
+// ----------------------------------------------------------------------------
 // amba_axi_scoreboard
 // ----------------------------------------------------------------------------
 
@@ -344,6 +397,19 @@ function void amba_axi_scoreboard::build_phase(uvm_phase phase);
 
   if (scb_cfg == null)
     `uvm_fatal("AXI_SCB", "scb_cfg is null")
+
+  // 每个实际使用的 master 一个 analysis imp，供 amba_axi_env 直接连接
+  // VIP master monitor；未配置的 imp 不创建，避免 UVM 检查未连接端口。
+  m0_imp = new("m0_imp", this);
+  if (num_masters > 1)
+    m1_imp = new("m1_imp", this);
+  if (num_masters > 2)
+    m2_imp = new("m2_imp", this);
+  if (num_masters > 3)
+    m3_imp = new("m3_imp", this);
+
+  // 观测事务队列：write_mX() 只入队，run_phase 消费并执行比对。
+  obs_mbx = new();
 
   ref_mem = new("axi_scb_ref_mem", "AMBA3",
                 scb_cfg.data_width, 0, 0, 64'hFFFF_FFFF_FFFF_FFFF);
@@ -359,6 +425,15 @@ function void amba_axi_scoreboard::build_phase(uvm_phase phase);
       scb_cfg.mem_init_file, scb_cfg.data_width), UVM_LOW)
   end
 endfunction
+
+task amba_axi_scoreboard::run_phase(uvm_phase phase);
+  amba_axi_obs_item item;
+
+  forever begin
+    obs_mbx.get(item);
+    process_obs(item);
+  end
+endtask
 
 function void amba_axi_scoreboard::expect_write(int master_idx, svt_axi_transaction t);
   svt_axi_transaction c;
@@ -408,16 +483,43 @@ function bit amba_axi_scoreboard::pop_exp_read(int m, svt_axi_transaction got,
   return 0;
 endfunction
 
-function void amba_axi_scoreboard::observed(int master_idx, svt_axi_transaction tr);
-  svt_axi_transaction t;
+function void amba_axi_scoreboard::write_m0(svt_axi_transaction t);
+  enqueue_obs(0, t);
+endfunction
+
+function void amba_axi_scoreboard::write_m1(svt_axi_transaction t);
+  enqueue_obs(1, t);
+endfunction
+
+function void amba_axi_scoreboard::write_m2(svt_axi_transaction t);
+  enqueue_obs(2, t);
+endfunction
+
+function void amba_axi_scoreboard::write_m3(svt_axi_transaction t);
+  enqueue_obs(3, t);
+endfunction
+
+function void amba_axi_scoreboard::enqueue_obs(int master_idx, svt_axi_transaction t);
+  svt_axi_transaction c;
+  amba_axi_obs_item item;
+
   if (scb_cfg == null || !scb_cfg.enable)
     return;
-  if (!$cast(t, tr.clone()))
+  if (!$cast(c, t.clone()))
     `uvm_fatal("AXI_SCB", "observed: clone failed")
 
-  case (t.xact_type)
-    svt_axi_transaction::WRITE: handle_write(master_idx, t);
-    svt_axi_transaction::READ : handle_read(master_idx, t);
+  item = new("obs_item");
+  item.master_idx = master_idx;
+  item.tr = c;
+  // analysis imp 回调是 function，不能阻塞；观测 mailbox 无界，try_put 立即成功。
+  if (!obs_mbx.try_put(item))
+    `uvm_fatal("AXI_SCB", "failed to enqueue observed transaction")
+endfunction
+
+function void amba_axi_scoreboard::process_obs(amba_axi_obs_item item);
+  case (item.tr.xact_type)
+    svt_axi_transaction::WRITE: handle_write(item.master_idx, item.tr);
+    svt_axi_transaction::READ : handle_read(item.master_idx, item.tr);
     default: ;
   endcase
 endfunction
@@ -678,7 +780,16 @@ function void amba_axi_scoreboard::handle_read(int m, svt_axi_transaction t);
 endfunction
 
 function void amba_axi_scoreboard::check_phase(uvm_phase phase);
+  amba_axi_obs_item item;
+
   super.check_phase(phase);
+
+  // 先排空 run_phase 可能尚未消费完的观测事务，避免结束时漏比对。
+  if (obs_mbx != null) begin
+    while (obs_mbx.try_get(item))
+      process_obs(item);
+  end
+
   if (scb_cfg == null || !scb_cfg.enable || !scb_cfg.use_expected_queue)
     return;
 
@@ -698,20 +809,6 @@ function void amba_axi_scoreboard::report_phase(uvm_phase phase);
     "\n===== AXI SCOREBOARD =====\nWR=%0d (matched=%0d) RD=%0d (matched=%0d)\nWR_BEAT=%0d RD_BEAT=%0d WR_BYTES=%0d RD_BYTES=%0d ERR=%0d",
     n_wr, n_wr_matched, n_rd, n_rd_matched,
     n_wr_beats, n_rd_beats, n_wr_bytes, n_rd_bytes, n_err), UVM_LOW)
-endfunction
-
-// ----------------------------------------------------------------------------
-// amba_axi_obs_subscriber
-// ----------------------------------------------------------------------------
-
-function amba_axi_obs_subscriber::new(string name = "amba_axi_obs_subscriber",
-                                      uvm_component parent = null);
-  super.new(name, parent);
-endfunction
-
-function void amba_axi_obs_subscriber::write(svt_axi_transaction t);
-  if (scb != null)
-    scb.observed(master_idx, t);
 endfunction
 
 // ----------------------------------------------------------------------------

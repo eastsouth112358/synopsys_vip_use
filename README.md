@@ -331,6 +331,40 @@ cfg.axi_scb_cfg.check_resp   = 0; // 允许预期错误响应
 
 完整开关见 `tb/env/amba_axi_scoreboard.sv` 中的 `amba_axi_scb_cfg`。
 
+### 5.6 AXI scoreboard 数据流
+
+当前 AXI scoreboard 采用“monitor 直连 + 队列 + `run_phase` 比对”的结构：
+
+```text
+VIP master monitor[i].item_observed_port
+        │  analysis port
+        ▼
+scoreboard mX_imp  (m0_imp ~ m3_imp)
+        │
+        ▼
+write_mX()  ── clone + 带 master_idx 入队，不做比对
+        │
+        ▼
+obs_mbx
+        │
+        ▼
+scoreboard.run_phase  ── 出队并分派
+        │
+        ├─ handle_write()
+        └─ handle_read()
+                │
+                └─ 逐字段/逐字节比对、更新参考 memory
+```
+
+说明：
+
+- `amba_axi_env` 在 `connect_phase` 中把 VIP master monitor 的 `item_observed_port` 直接连接到 `scb.m0_imp` ~ `scb.m3_imp`；
+- 由于一个 `uvm_analysis_imp` 只能绑定一个 provider，最多 4 个 master 使用 4 个独立 imp；未使用的 master 不创建 imp；
+- `write_m0()` ~ `write_m3()` 只调用 `enqueue_obs()` 做 clone 和入队，不执行任何比对；
+- `run_phase` 从 `obs_mbx` 取事务并调用 `process_obs()`，再由 `handle_write()` / `handle_read()` 执行原来的比对逻辑；
+- `check_phase` 在检查期望队列残留之前，会先排空 `obs_mbx` 中剩余的事务，避免结束时漏比对；
+- `expect_write()` / `expect_read()`、参考 memory、各类检查开关和错误响应规则保持不变。
+
 ## 6. 集成 DUT
 
 当前 `tb/top/tb_top.sv` 实例化的是自环模块：
@@ -454,7 +488,7 @@ endfunction
 **AXI scoreboard 说明：** 当前 scoreboard 连接的是 `axi_system_env.master[i].monitor.item_observed_port`，适用于 VIP master 驱动 DUT slave 的场景。如果 DUT 作为 master 驱动 VIP slave，默认 master monitor 不会看到 DUT 事务；此时需要：
 
 - 临时关闭 scoreboard：`cfg.axi_scb_cfg.enable = 0`，只使用 `svt_mem` 检查；或者
-- 改造 `tb/env/amba_axi_env.sv`，把 subscriber 接到 `slave[j].monitor.item_observed_port`，并在测试中按 slave 侧补充期望事务。
+- 改造 `tb/env/amba_axi_env.sv`，把 scoreboard 的输入 imp 接到 `slave[j].monitor.item_observed_port`，并在测试中按 slave 侧补充期望事务。
 
 ### 6.5 AHB / APB 接入 DUT
 
