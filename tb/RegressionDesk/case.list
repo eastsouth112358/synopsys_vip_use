@@ -1,0 +1,2 @@
+make run UVM_TEST=case1 COV=1 SEED=1 WAVE=1
+make run UVM_TEST=case2 COV=0 SEED=11 WAVE=0

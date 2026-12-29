@@ -1,0 +1,10 @@
+{
+  "jobs": "1",
+  "repeat": "1",
+  "seed": "递增",
+  "timeout": "600",
+  "passed": "TEST PASSED",
+  "failed": "TEST FAILED|Segmentation fault|Error-\\[",
+  "log": "console.log",
+  "mode": "独立副本"
+}

@@ -1,0 +1,4 @@
+make run UVM_TEST=demo_read SEED=1 WAVE=0 COV=0
+make run UVM_TEST=demo_error SEED=1 WAVE=0 COV=0
+make run UVM_TEST=demo_write SEED=1 WAVE=0 COV=0
+make run UVM_TEST=demo_timeout SEED=1 WAVE=0 COV=0
